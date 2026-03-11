@@ -6,9 +6,9 @@ export const createDeviceModelsRoutes = (deviceModelsService: DeviceModelsServic
   return new Elysia({ prefix: '/device-models' })
     .post(
       '/',
-      async ({ body, set }) => {
+      async ({ body, set, user }) => {
         try {
-          const newModel = await deviceModelsService.create(body);
+          const newModel = await deviceModelsService.create(body, (user as any)?.name || (user as any)?.email || 'System');
           set.status = 201; // Created
           return newModel;
         } catch (error) {
@@ -83,8 +83,8 @@ export const createDeviceModelsRoutes = (deviceModelsService: DeviceModelsServic
     )
     .patch(
       '/:id',
-      async ({ params, body, set }) => {
-        const updatedModel = await deviceModelsService.update(params.id, body);
+      async ({ params, body, set, user }) => {
+        const updatedModel = await deviceModelsService.update(params.id, body, (user as any)?.name || (user as any)?.email || 'System');
         if (!updatedModel) {
           set.status = 404;
           return { message: 'Device model not found' };
@@ -115,8 +115,8 @@ export const createDeviceModelsRoutes = (deviceModelsService: DeviceModelsServic
     )
     .delete(
       '/:id',
-      async ({ params, set }) => {
-        const deletedModel = await deviceModelsService.remove(params.id);
+      async ({ params, set, user }) => {
+        const deletedModel = await deviceModelsService.remove(params.id, (user as any)?.name || (user as any)?.email || 'System');
         if (!deletedModel) {
           set.status = 404;
           return { message: 'Device model not found or already deleted' };

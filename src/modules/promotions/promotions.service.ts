@@ -38,4 +38,12 @@ export class PromotionsService {
   async findAll() {
     return this.repository.findAll();
   }
+
+  async findById(id: string) {
+    return this.repository.findById(id);
+  }
+
+  async remove(id: string) {
+    return this.repository.remove(id);
+  }
 }

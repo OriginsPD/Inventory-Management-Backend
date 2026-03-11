@@ -1,4 +1,4 @@
-import { AuditRepository, CreateAuditLogDto } from './audit.repository';
+import { AuditRepository, CreateAuditLogDto, AuditQueryParams } from './audit.repository';
 
 export class AuditService {
   private repository: AuditRepository;
@@ -11,7 +11,7 @@ export class AuditService {
     return this.repository.create(data, tx);
   }
 
-  async findAll() {
-    return this.repository.findAll();
+  async findAll(params: AuditQueryParams = {}) {
+    return this.repository.findAll(params);
   }
 }

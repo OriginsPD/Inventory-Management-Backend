@@ -1,5 +1,5 @@
 import { db } from '../../db';
-import { devices, deviceModels, dispatches, deviceDamage } from '../../db/schema';
+import { devices, deviceModels, dispatches, deviceDamage, deviceTesting, deviceReplacements, stockRefills } from '../../db/schema';
 import { eq, sql, and, gte, lte, count, isNull } from 'drizzle-orm';
 
 // For item aggregation
@@ -90,5 +90,62 @@ export class ReportsService {
       })
       .from(deviceDamage)
       .orderBy(sql`${deviceDamage.reportedDate} DESC`);
+  }
+
+  async getTestingSummary() {
+    const results = await db
+      .select({
+        result: deviceTesting.result,
+        count: count(deviceTesting.id),
+      })
+      .from(deviceTesting)
+      .groupBy(deviceTesting.result);
+
+    const passCount = Number(results.find(r => r.result === 'PASS')?.count ?? 0);
+    const failCount = Number(results.find(r => r.result === 'FAIL')?.count ?? 0);
+    const total = passCount + failCount;
+    const passRate = total > 0 ? Math.round((passCount / total) * 100) : 0;
+
+    return { passCount, failCount, total, passRate };
+  }
+
+  async getReplacementsSummary() {
+    const oldDevice = { ...devices, identifier: devices.identifier };
+
+    return await db
+      .select({
+        id: deviceReplacements.id,
+        oldDeviceId: deviceReplacements.oldDeviceId,
+        newDeviceId: deviceReplacements.newDeviceId,
+        reason: deviceReplacements.reason,
+        replacementDate: deviceReplacements.replacementDate,
+        createdAt: deviceReplacements.createdAt,
+      })
+      .from(deviceReplacements)
+      .orderBy(sql`${deviceReplacements.createdAt} DESC`);
+  }
+
+  async getStockTrend() {
+    return await db.execute(sql`
+      SELECT
+        TO_CHAR(DATE_TRUNC('month', received_date), 'YYYY-MM') AS month,
+        SUM(quantity) AS total_received
+      FROM stock_refills
+      WHERE received_date >= NOW() - INTERVAL '12 months'
+      GROUP BY DATE_TRUNC('month', received_date)
+      ORDER BY DATE_TRUNC('month', received_date) ASC
+    `);
+  }
+
+  async getDispatchTrend() {
+    return await db.execute(sql`
+      SELECT
+        TO_CHAR(DATE_TRUNC('month', dispatch_date), 'YYYY-MM') AS month,
+        COUNT(*) AS total_dispatched
+      FROM dispatches
+      WHERE dispatch_date >= NOW() - INTERVAL '12 months'
+      GROUP BY DATE_TRUNC('month', dispatch_date)
+      ORDER BY DATE_TRUNC('month', dispatch_date) ASC
+    `);
   }
 }

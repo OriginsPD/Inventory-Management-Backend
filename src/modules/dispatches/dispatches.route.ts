@@ -7,6 +7,17 @@ import { devices, customers, dispatches } from '../../db/schema';
 
 export const createDispatchesRoutes = (dispatchesService: DispatchesService) => {
   return new Elysia({ prefix: '/dispatches' })
+    .onError(({ code, error, set }) => {
+        const message = error.message;
+        if (code === 'NOT_FOUND' || message.includes('NOT_FOUND') || message.includes('not found')) {
+            set.status = 404;
+            return { message: message.replace('NOT_FOUND: ', '') };
+        }
+        if (message.includes('VALIDATION_ERROR') || message.includes('is not IN_STOCK') || message.includes('invalid')) {
+            set.status = 400;
+            return { message: message.replace('VALIDATION_ERROR: ', '') };
+        }
+    })
     .post(
       '/',
       async ({ body, set }) => {

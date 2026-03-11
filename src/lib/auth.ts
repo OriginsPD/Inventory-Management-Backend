@@ -13,7 +13,7 @@ export const auth = betterAuth({
             verification: schema.verifications,
         },
     }),
-    trustedOrigins: ["http://localhost:9000"],
+    trustedOrigins: (process.env.TRUSTED_ORIGINS?.split(',') ?? []).concat('http://localhost:9000'),
     emailAndPassword: {
         enabled: true
     },

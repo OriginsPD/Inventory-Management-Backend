@@ -12,11 +12,11 @@ FROM base AS development
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 EXPOSE 3000
-CMD ["bun", "--watch", "src/index.ts"]
+CMD ["bun", "run", "dev"]
 
 # Production runner stage (optional but good practice)
 FROM base AS runner
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 EXPOSE 3000
-CMD ["bun", "run", "src/index.ts"]
+CMD ["bun", "src/index.ts"]

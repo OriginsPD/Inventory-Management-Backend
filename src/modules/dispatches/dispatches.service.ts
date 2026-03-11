@@ -61,6 +61,11 @@ export class DispatchesService {
               deviceId: id
           });
           await this.devicesRepository.update(id, { status: 'DISPATCHED' }, tx);
+          await this.auditService.log({
+            entityName: 'devices', entityId: id,
+            action: 'STATUS_CHANGED_TO_DISPATCHED',
+            performedBy: data.dispatchedBy,
+          }, tx);
       }
 
       // 5. Audit Log
@@ -108,6 +113,11 @@ export class DispatchesService {
         // 2. Revert device statuses to IN_STOCK
         for (const item of items) {
             await this.devicesRepository.update(item.deviceId, { status: 'IN_STOCK' }, tx);
+            await this.auditService.log({
+                entityName: 'devices', entityId: item.deviceId,
+                action: 'STATUS_REVERTED_TO_IN_STOCK',
+                performedBy: 'SYSTEM',
+            }, tx);
         }
 
         // 3. Delete dispatch items

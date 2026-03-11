@@ -1,6 +1,6 @@
 import { db } from '../../db';
 import { devices, deviceModels } from '../../db/schema';
-import { eq, isNull, sql } from 'drizzle-orm';
+import { and, eq, isNull, sql, inArray } from 'drizzle-orm';
 import { CreateDeviceDto, UpdateDeviceDto } from './devices.validator';
 
 export class DevicesRepository {
@@ -9,11 +9,16 @@ export class DevicesRepository {
         // Prepare data for manual raw insertion or carefully typed insert
         const { activationDate, planExpiryDate, ...rest } = data;
         
-        const [inserted] = await tx.insert(devices).values({
-            ...rest,
-            activationDate: activationDate ? sql`${activationDate}::timestamp` : null,
-            planExpiryDate: planExpiryDate ? sql`${planExpiryDate}::timestamp` : null,
-        }).returning();
+        // Build the insert object dynamically to avoid sending nulls to sql casts if not needed
+        const insertData: any = { ...rest };
+        if (activationDate) {
+          insertData.activationDate = sql`${activationDate}::timestamp`;
+        }
+        if (planExpiryDate) {
+          insertData.planExpiryDate = sql`${planExpiryDate}::timestamp`;
+        }
+
+        const [inserted] = await tx.insert(devices).values(insertData).returning();
         
         if (!inserted) {
             throw new Error("Failed to insert device - no row returned.");
@@ -28,11 +33,13 @@ export class DevicesRepository {
             modelId: devices.modelId,
             modelName: deviceModels.name,
             brand: deviceModels.brand,
+            assetType: deviceModels.assetType,
             carrier: devices.carrier,
             activationDate: sql<string>`${devices.activationDate}::text`,
             planExpiryDate: sql<string>`${devices.planExpiryDate}::text`,
             firmwareVersion: devices.firmwareVersion,
             hardwareRevision: devices.hardwareRevision,
+            pairedDeviceId: devices.pairedDeviceId,
             createdAt: devices.createdAt,
             updatedAt: devices.updatedAt,
           })
@@ -49,7 +56,21 @@ export class DevicesRepository {
   }
 
   async createMany(data: any[], tx: any = db) {
-    return await tx.insert(devices).values(data).returning();
+    const formattedData = data.map(item => {
+        const { activationDate, planExpiryDate, ...rest } = item;
+        // Strip undefined values so Drizzle ORM does not attempt to bind them
+        // as query parameters in the batch INSERT (undefined ≠ null in the
+        // pg wire protocol and can cause errors in Drizzle v0.45 batch inserts).
+        const cleanRest = Object.fromEntries(
+            Object.entries(rest).filter(([, v]) => v !== undefined)
+        );
+        return {
+            ...cleanRest,
+            activationDate: activationDate ? sql`${activationDate}::timestamp` : null,
+            planExpiryDate: planExpiryDate ? sql`${planExpiryDate}::timestamp` : null,
+        };
+    });
+    return await tx.insert(devices).values(formattedData).returning();
   }
 
   async findAll(tx: any = db) {
@@ -61,11 +82,13 @@ export class DevicesRepository {
         modelId: devices.modelId,
         modelName: deviceModels.name,
         brand: deviceModels.brand,
+        assetType: deviceModels.assetType,
         carrier: devices.carrier,
         activationDate: sql<string>`${devices.activationDate}::text`,
         planExpiryDate: sql<string>`${devices.planExpiryDate}::text`,
         firmwareVersion: devices.firmwareVersion,
         hardwareRevision: devices.hardwareRevision,
+        pairedDeviceId: devices.pairedDeviceId,
         createdAt: devices.createdAt,
         updatedAt: devices.updatedAt,
       })
@@ -75,27 +98,99 @@ export class DevicesRepository {
   }
 
   async findById(id: string, tx: any = db) {
-    const [device] = await tx.select().from(devices).where(eq(devices.id, id)).limit(1);
+    const [device] = await tx
+      .select({
+        id: devices.id,
+        identifier: devices.identifier,
+        status: devices.status,
+        modelId: devices.modelId,
+        modelName: deviceModels.name,
+        brand: deviceModels.brand,
+        assetType: deviceModels.assetType,
+        carrier: devices.carrier,
+        activationDate: sql<string>`${devices.activationDate}::text`,
+        planExpiryDate: sql<string>`${devices.planExpiryDate}::text`,
+        firmwareVersion: devices.firmwareVersion,
+        hardwareRevision: devices.hardwareRevision,
+        pairedDeviceId: devices.pairedDeviceId,
+        createdAt: devices.createdAt,
+        updatedAt: devices.updatedAt,
+      })
+      .from(devices)
+      .leftJoin(deviceModels, eq(devices.modelId, deviceModels.id))
+      .where(and(eq(devices.id, id), isNull(devices.deletedAt)))
+      .limit(1);
     return device;
   }
 
   async findByIdentifiers(ids: string[], tx: any = db) {
     if (ids.length === 0) return [];
-    return await tx.select({ identifier: devices.identifier }).from(devices).where(sql`${devices.identifier} IN ${ids}`);
+    // Include soft-deleted rows intentionally: the `identifier` column has a DB-level
+    // unique constraint on ALL rows. Allowing soft-deleted identifiers to bypass this
+    // check would cause a unique constraint violation in createMany → 500.
+    // Re-ingesting soft-deleted identifiers requires a revive or hard-delete first.
+    return await tx.select({ identifier: devices.identifier }).from(devices).where(inArray(devices.identifier, ids));
+  }
+
+  async findManyByIdentifiers(ids: string[], tx: any = db) {
+    if (ids.length === 0) return [];
+    return await tx.select({ id: devices.id, identifier: devices.identifier }).from(devices).where(inArray(devices.identifier, ids));
+  }
+
+  async findManyByIdentifiersWithModel(ids: string[], tx: any = db) {
+    if (ids.length === 0) return [];
+    return await tx
+      .select({
+        id: devices.id,
+        identifier: devices.identifier,
+        modelId: devices.modelId,
+        assetType: deviceModels.assetType,
+      })
+      .from(devices)
+      .leftJoin(deviceModels, eq(devices.modelId, deviceModels.id))
+      .where(and(inArray(devices.identifier, ids), isNull(devices.deletedAt)));
   }
 
   async update(id: string, data: UpdateDeviceDto, tx: any = db) {
     const { activationDate, planExpiryDate, ...rest } = data;
-    const [updatedDevice] = await tx
+    const [updated] = await tx
         .update(devices)
         .set({
             ...rest,
             ...(activationDate !== undefined && { activationDate: activationDate ? sql`${activationDate}::timestamp` : null }),
             ...(planExpiryDate !== undefined && { planExpiryDate: planExpiryDate ? sql`${planExpiryDate}::timestamp` : null }),
+            updatedAt: new Date(),
         })
         .where(eq(devices.id, id))
         .returning();
-    return updatedDevice;
+
+    if (!updated) return null;
+
+    // Fetch with join to get modelName and brand
+    const [updatedWithModel] = await tx
+      .select({
+        id: devices.id,
+        identifier: devices.identifier,
+        status: devices.status,
+        modelId: devices.modelId,
+        modelName: deviceModels.name,
+        brand: deviceModels.brand,
+        assetType: deviceModels.assetType,
+        carrier: devices.carrier,
+        activationDate: sql<string>`${devices.activationDate}::text`,
+        planExpiryDate: sql<string>`${devices.planExpiryDate}::text`,
+        firmwareVersion: devices.firmwareVersion,
+        hardwareRevision: devices.hardwareRevision,
+        pairedDeviceId: devices.pairedDeviceId,
+        createdAt: devices.createdAt,
+        updatedAt: devices.updatedAt,
+      })
+      .from(devices)
+      .leftJoin(deviceModels, eq(devices.modelId, deviceModels.id))
+      .where(eq(devices.id, updated.id))
+      .limit(1);
+      
+    return updatedWithModel;
   }
 
   async remove(id: string, tx: any = db) {

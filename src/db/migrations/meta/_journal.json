@@ -15,6 +15,41 @@
       "when": 1771898675765,
       "tag": "0001_round_blackheart",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1771898700000,
+      "tag": "0002_add_rma_status",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1772131000000,
+      "tag": "0003_add_paired_device_id",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1772134000000,
+      "tag": "0004_complex_relationships",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1773165318596,
+      "tag": "0005_previous_moonstone",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1741633200000,
+      "tag": "0006_add_rma_table",
+      "breakpoints": true
     }
   ]
 }

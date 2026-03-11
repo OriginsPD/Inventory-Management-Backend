@@ -3,11 +3,13 @@ import { Elysia } from "elysia";
 import { createDevicesRoutes } from "../src/modules/devices/devices.route";
 import { DevicesService } from "../src/modules/devices/devices.service";
 import { DeviceModelsService } from "../src/modules/deviceModels/deviceModels.service";
-import { CreateDeviceDto, UpdateDeviceDto, StockRefillDto } from "../src/modules/devices/devices.validator";
+import { CreateDeviceDto, UpdateDeviceDto, StockRefillDto, BulkUploadRelationshipDto } from "../src/modules/devices/devices.validator";
 import { CreateDeviceModelDto, UpdateDeviceModelDto } from "../src/modules/deviceModels/deviceModels.validator";
+import * as dbModule from '../src/db';
 
 // --- Mock DeviceModelsRepository ---
 class MockDeviceModelsRepository {
+// ... existing
   private store: any[] = [];
 
   async create(data: CreateDeviceModelDto) {
@@ -33,6 +35,7 @@ class MockDeviceModelsRepository {
 
 // --- Mock DevicesRepository ---
 class MockDevicesRepository {
+// ... existing
   private store: any[] = [];
 
   async create(data: CreateDeviceDto) {
@@ -69,6 +72,25 @@ class MockDevicesRepository {
     return this.store.find(item => item.id === id && !item.deletedAt);
   }
 
+  async findByIdentifiers(ids: string[]) {
+    return this.store.filter(item => ids.includes(item.identifier));
+  }
+
+  async findManyByIdentifiers(ids: string[]) {
+    return this.store.filter(item => ids.includes(item.identifier));
+  }
+
+  async findManyByIdentifiersWithModel(ids: string[], _tx?: any) {
+    return this.store
+      .filter(item => ids.includes(item.identifier) && !item.deletedAt)
+      .map(item => ({
+        id: item.id,
+        identifier: item.identifier,
+        modelId: item.modelId,
+        assetType: item.assetType || null,
+      }));
+  }
+
   async update(id: string, data: UpdateDeviceDto) {
     const index = this.store.findIndex(item => item.id === id && !item.deletedAt);
     if (index !== -1) {
@@ -92,19 +114,44 @@ class MockDevicesRepository {
   }
 }
 
+class MockDeviceRelationshipsRepository {
+    private store: any[] = [];
+
+    async create(primaryDeviceId: string, linkedDeviceId: string) {
+      // Simulate onConflictDoNothing
+      const existing = this.store.find(
+        r => r.primaryDeviceId === primaryDeviceId && r.linkedDeviceId === linkedDeviceId
+      );
+      if (existing) return null;
+      const newRel = { id: crypto.randomUUID(), primaryDeviceId, linkedDeviceId, createdAt: new Date().toISOString() };
+      this.store.push(newRel);
+      return newRel;
+    }
+    async findByPrimaryId() { return []; }
+    async delete() { return []; }
+    async deleteAllForPrimary() { return []; }
+    reset() { this.store = []; }
+}
+
 
 describe("Devices API", () => {
   let app: Elysia;
   let mockDevicesRepository: MockDevicesRepository;
   let mockDeviceModelsRepository: MockDeviceModelsRepository;
+  let mockDeviceRelationshipsRepository: MockDeviceRelationshipsRepository;
   let createdDeviceId: string;
   let createdModelId: string; // To use for device creation/refill
 
   beforeEach(async () => {
+    // Mock transaction
+    dbModule.db.transaction = (cb: any) => cb(dbModule.db);
+
     mockDevicesRepository = new MockDevicesRepository();
     mockDeviceModelsRepository = new MockDeviceModelsRepository();
+    mockDeviceRelationshipsRepository = new MockDeviceRelationshipsRepository();
     mockDevicesRepository.reset();
     mockDeviceModelsRepository.reset();
+    mockDeviceRelationshipsRepository.reset();
 
     // Create a dummy device model for foreign key reference
     const dummyModel = await mockDeviceModelsRepository.create({
@@ -114,7 +161,12 @@ describe("Devices API", () => {
     createdModelId = dummyModel.id;
 
     const mockAuditService = { log: async () => ({}) } as any;
-    const devicesService = new DevicesService(mockDevicesRepository as any, mockDeviceModelsRepository as any, mockAuditService);
+    const devicesService = new DevicesService(
+        mockDevicesRepository as any, 
+        mockDeviceModelsRepository as any, 
+        mockDeviceRelationshipsRepository as any,
+        mockAuditService
+    );
     app = new Elysia().use(createDevicesRoutes(devicesService));
     createdDeviceId = '';
   });
@@ -235,12 +287,11 @@ describe("Devices API", () => {
     );
 
     expect(response.status).toBe(201);
-    const createdDevices = await response.json();
-    expect(Array.isArray(createdDevices)).toBeTrue();
-    expect(createdDevices.length).toBe(5);
-    expect(createdDevices[0]).toHaveProperty("identifier");
-    expect(createdDevices[0].modelId).toBe(createdModelId);
-    expect(createdDevices[0].status).toBe("IN_STOCK");
+    const report = await response.json();
+    expect(report.totalRows).toBe(5);
+    expect(report.devicesCreated).toBe(5);
+    expect(report.rowsSkipped).toBe(0);
+    expect(Array.isArray(report.errors)).toBeTrue();
 
     // Verify they are in the store
     const allDevices = await mockDevicesRepository.findAll();
@@ -261,8 +312,252 @@ describe("Devices API", () => {
       })
     );
 
-    expect(response.status).toBe(500);
+    expect(response.status).toBe(404);
     const errorResponse = await response.json();
-    expect(errorResponse.message).toContain("Failed to refill stock");
+    expect(errorResponse.message).toContain("not found");
+  });
+
+  // --- Bulk Upload with Relationship Linking Tests ---
+
+  it("should link two existing devices via bulk-upload (POST /devices/relationships/bulk-upload)", async () => {
+    // Create tracker and SIM models with asset types
+    const trackerModel = await mockDeviceModelsRepository.create({
+      name: "GPS Tracker", brand: "TestBrand", assetType: "TRACKER",
+    } as any);
+    const simModel = await mockDeviceModelsRepository.create({
+      name: "SIM Card", brand: "TestBrand", assetType: "SIM",
+    } as any);
+
+    // Create existing devices with asset type info for the mock
+    await mockDevicesRepository.create({ identifier: "TRACKER-001", modelId: trackerModel.id, assetType: "TRACKER" } as any);
+    await mockDevicesRepository.create({ identifier: "SIM-001", modelId: simModel.id, assetType: "SIM" } as any);
+
+    const response = await app.handle(
+      new Request("http://localhost/devices/relationships/bulk-upload", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          relationships: [
+            { primaryIdentifier: "TRACKER-001", linkedIdentifier: "SIM-001" },
+          ],
+          createMissing: false,
+        }),
+      })
+    );
+
+    expect(response.status).toBe(200);
+    const report = await response.json();
+    expect(report.totalRows).toBe(1);
+    expect(report.relationshipsCreated).toBe(1);
+    expect(report.rowsSkipped).toBe(0);
+    expect(report.devicesCreated).toBe(0);
+    expect(report.errors).toHaveLength(0);
+  });
+
+  it("should skip rows when devices not found and createMissing is false", async () => {
+    const response = await app.handle(
+      new Request("http://localhost/devices/relationships/bulk-upload", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          relationships: [
+            { primaryIdentifier: "NONEXISTENT-001", linkedIdentifier: "NONEXISTENT-002" },
+          ],
+          createMissing: false,
+        }),
+      })
+    );
+
+    expect(response.status).toBe(200);
+    const report = await response.json();
+    expect(report.totalRows).toBe(1);
+    expect(report.relationshipsCreated).toBe(0);
+    expect(report.rowsSkipped).toBe(1);
+    expect(report.errors.length).toBeGreaterThan(0);
+  });
+
+  it("should create missing devices and link them when createMissing is true", async () => {
+    const trackerModel = await mockDeviceModelsRepository.create({
+      name: "GPS Tracker V2", brand: "TestBrand", assetType: "TRACKER",
+    } as any);
+    const simModel = await mockDeviceModelsRepository.create({
+      name: "SIM V2", brand: "TestBrand", assetType: "SIM",
+    } as any);
+
+    const response = await app.handle(
+      new Request("http://localhost/devices/relationships/bulk-upload", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          relationships: [
+            { primaryIdentifier: "NEW-TRACKER-001", linkedIdentifier: "NEW-SIM-001" },
+          ],
+          createMissing: true,
+          defaultPrimaryModelId: trackerModel.id,
+          defaultLinkedModelId: simModel.id,
+        }),
+      })
+    );
+
+    expect(response.status).toBe(200);
+    const report = await response.json();
+    expect(report.totalRows).toBe(1);
+    expect(report.devicesCreated).toBe(2);
+    expect(report.relationshipsCreated).toBe(1);
+    expect(report.rowsSkipped).toBe(0);
+  });
+
+  it("should reject incompatible asset type relationships in bulk-upload", async () => {
+    const simModel1 = await mockDeviceModelsRepository.create({
+      name: "SIM A", brand: "TestBrand", assetType: "SIM",
+    } as any);
+    const simModel2 = await mockDeviceModelsRepository.create({
+      name: "SIM B", brand: "TestBrand", assetType: "SIM",
+    } as any);
+
+    // Two SIMs cannot be linked to each other
+    await mockDevicesRepository.create({ identifier: "SIM-A", modelId: simModel1.id, assetType: "SIM" } as any);
+    await mockDevicesRepository.create({ identifier: "SIM-B", modelId: simModel2.id, assetType: "SIM" } as any);
+
+    const response = await app.handle(
+      new Request("http://localhost/devices/relationships/bulk-upload", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          relationships: [
+            { primaryIdentifier: "SIM-A", linkedIdentifier: "SIM-B" },
+          ],
+          createMissing: false,
+        }),
+      })
+    );
+
+    expect(response.status).toBe(200);
+    const report = await response.json();
+    expect(report.totalRows).toBe(1);
+    expect(report.relationshipsCreated).toBe(0);
+    expect(report.rowsSkipped).toBe(1);
+    expect(report.errors[0]).toContain("Invalid relationship");
+  });
+
+  it("should handle duplicate relationships gracefully in bulk-upload", async () => {
+    const trackerModel = await mockDeviceModelsRepository.create({
+      name: "Tracker Dup", brand: "TestBrand", assetType: "TRACKER",
+    } as any);
+    const simModel = await mockDeviceModelsRepository.create({
+      name: "SIM Dup", brand: "TestBrand", assetType: "SIM",
+    } as any);
+
+    await mockDevicesRepository.create({ identifier: "DUP-TRACKER", modelId: trackerModel.id, assetType: "TRACKER" } as any);
+    await mockDevicesRepository.create({ identifier: "DUP-SIM", modelId: simModel.id, assetType: "SIM" } as any);
+
+    // First upload — should create relationship
+    await app.handle(
+      new Request("http://localhost/devices/relationships/bulk-upload", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          relationships: [{ primaryIdentifier: "DUP-TRACKER", linkedIdentifier: "DUP-SIM" }],
+          createMissing: false,
+        }),
+      })
+    );
+
+    // Second upload — same pair, should skip as duplicate
+    const response = await app.handle(
+      new Request("http://localhost/devices/relationships/bulk-upload", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          relationships: [{ primaryIdentifier: "DUP-TRACKER", linkedIdentifier: "DUP-SIM" }],
+          createMissing: false,
+        }),
+      })
+    );
+
+    expect(response.status).toBe(200);
+    const report = await response.json();
+    expect(report.relationshipsCreated).toBe(0);
+    expect(report.rowsSkipped).toBe(1);
+    expect(report.errors[0]).toContain("already exists");
+  });
+
+  it("should return correct report structure with mixed results in bulk-upload", async () => {
+    const trackerModel = await mockDeviceModelsRepository.create({
+      name: "Tracker Mix", brand: "TestBrand", assetType: "TRACKER",
+    } as any);
+    const simModel = await mockDeviceModelsRepository.create({
+      name: "SIM Mix", brand: "TestBrand", assetType: "SIM",
+    } as any);
+
+    await mockDevicesRepository.create({ identifier: "MIX-TRACKER", modelId: trackerModel.id, assetType: "TRACKER" } as any);
+    await mockDevicesRepository.create({ identifier: "MIX-SIM", modelId: simModel.id, assetType: "SIM" } as any);
+
+    const response = await app.handle(
+      new Request("http://localhost/devices/relationships/bulk-upload", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          relationships: [
+            { primaryIdentifier: "MIX-TRACKER", linkedIdentifier: "MIX-SIM" },      // Should succeed
+            { primaryIdentifier: "MISSING-1", linkedIdentifier: "MIX-SIM" },         // Should skip (missing primary)
+            { primaryIdentifier: "MIX-SIM", linkedIdentifier: "MIX-TRACKER" },       // Should skip (SIM->TRACKER invalid)
+          ],
+          createMissing: false,
+        }),
+      })
+    );
+
+    expect(response.status).toBe(200);
+    const report = await response.json();
+    expect(report.totalRows).toBe(3);
+    expect(report.relationshipsCreated).toBe(1);
+    expect(report.rowsSkipped).toBe(2);
+    expect(report.devicesCreated).toBe(0);
+    expect(report.errors).toHaveLength(2);
+  });
+
+  it("should skip rows with self-referencing identifiers in bulk-upload", async () => {
+    const trackerModel = await mockDeviceModelsRepository.create({
+      name: "Tracker Self", brand: "TestBrand", assetType: "TRACKER",
+    } as any);
+    await mockDevicesRepository.create({ identifier: "SELF-REF", modelId: trackerModel.id, assetType: "TRACKER" } as any);
+
+    const response = await app.handle(
+      new Request("http://localhost/devices/relationships/bulk-upload", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          relationships: [
+            { primaryIdentifier: "SELF-REF", linkedIdentifier: "SELF-REF" },
+          ],
+          createMissing: false,
+        }),
+      })
+    );
+
+    expect(response.status).toBe(200);
+    const report = await response.json();
+    expect(report.rowsSkipped).toBe(1);
+    expect(report.errors[0]).toContain("same");
+  });
+
+  it("should require model IDs when createMissing is true", async () => {
+    const response = await app.handle(
+      new Request("http://localhost/devices/relationships/bulk-upload", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          relationships: [
+            { primaryIdentifier: "ANY-1", linkedIdentifier: "ANY-2" },
+          ],
+          createMissing: true,
+          // Missing defaultPrimaryModelId and defaultLinkedModelId
+        }),
+      })
+    );
+
+    // Should fail validation (Zod refine)
+    expect(response.status).toBe(422);
   });
 });

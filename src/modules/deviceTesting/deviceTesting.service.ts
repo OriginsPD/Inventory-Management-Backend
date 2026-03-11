@@ -70,11 +70,12 @@ export class DeviceTestingService {
         throw new Error(`Associated device with ID ${testRecord.deviceId} not found.`);
       }
 
+      const originalStatus = device.status;
       const updatedTestRecord = await this.deviceTestingRepository.update(testId, { result, notes });
 
       let newDeviceStatus: deviceStatusEnum;
       if (result === 'PASS') {
-        newDeviceStatus = 'IN_STOCK';
+        newDeviceStatus = originalStatus === 'DISPATCHED' ? 'DISPATCHED' : 'IN_STOCK';
       } else {
         newDeviceStatus = 'DAMAGED';
       }

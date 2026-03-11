@@ -27,5 +27,23 @@ export const createPromotionsRoutes = (service: PromotionsService) => {
       {
         detail: { tags: ['Promotions'] }
       }
+    )
+    .get(
+      '/:id',
+      async ({ params, set }) => {
+        const p = await service.findById(params.id);
+        if (!p) { set.status = 404; return { message: 'Promotion not found' }; }
+        return p;
+      },
+      { params: t.Object({ id: t.String() }), detail: { tags: ['Promotions'] } }
+    )
+    .delete(
+      '/:id',
+      async ({ params, set }) => {
+        const deleted = await service.remove(params.id);
+        if (!deleted) { set.status = 404; return { message: 'Promotion not found' }; }
+        return { message: 'Promotion deleted' };
+      },
+      { params: t.Object({ id: t.String() }), detail: { tags: ['Promotions'] } }
     );
 };

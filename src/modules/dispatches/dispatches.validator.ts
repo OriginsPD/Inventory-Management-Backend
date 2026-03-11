@@ -14,7 +14,7 @@ export const createDispatchSchema = z.object({
 });
 
 export const dispatchParamsSchema = z.object({
-  id: z.string().min(1, 'ID is required'),
+  id: z.string().uuid('Invalid dispatch ID format'),
 });
 
 export type CreateDispatchDto = z.infer<typeof createDispatchSchema>;

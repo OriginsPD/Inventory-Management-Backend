@@ -14,7 +14,7 @@ export const deviceStatusEnum = pgEnum('device_status', [
 
 export const testResultEnum = pgEnum('test_result', ['PASS', 'FAIL']);
 export const userRoleEnum = pgEnum('user_role', ['ADMIN', 'INVENTORY_OFFICER', 'VIEWER']);
-export const assetTypeEnum = pgEnum('asset_type', ['TRACKER', 'SIM', 'PERIPHERAL']);
+export const assetTypeEnum = pgEnum('asset_type', ['TRACKER', 'SIM', 'PERIPHERAL', 'DASH_CAM', 'SD_CARD', 'PANIC_BUTTON', 'FUEL_SENSOR', 'KEYFOB', 'TRAVEL_ADAPTER']);
 
 // Better Auth Tables
 
@@ -96,6 +96,9 @@ export const devices = pgTable('devices', {
   firmwareVersion: varchar('firmware_version', { length: 100 }),
   hardwareRevision: varchar('hardware_revision', { length: 100 }),
 
+  // Relationship: Tracker <-> SIM
+  pairedDeviceId: uuid('paired_device_id').references((): any => devices.id, { onDelete: 'set null' }),
+
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
   deletedAt: timestamp('deleted_at'), // For soft deletes
@@ -174,7 +177,7 @@ export const deviceTesting = pgTable('device_testing', {
   authCode: varchar('auth_code', { length: 255 }),
   handedTo: varchar('handed_to', { length: 255 }).notNull(),
   testDate: timestamp('test_date').notNull(),
-  result: testResultEnum('result').notNull(),
+  result: testResultEnum('result'),
   notes: text('notes'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 }, (table) => {
@@ -242,5 +245,35 @@ export const auditLogs = pgTable('audit_logs', {
   return {
     entityNameIdx: index('audit_logs_entity_name_idx').on(table.entityName),
     entityIdIdx: index('audit_logs_entity_id_idx').on(table.entityId),
+  }
+});
+
+export const deviceRma = pgTable('device_rma', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  deviceId: uuid('device_id').references(() => devices.id, { onDelete: 'cascade' }).notNull(),
+  reason: text('reason').notNull(),
+  vendorReference: varchar('vendor_reference', { length: 255 }),
+  returnedBy: varchar('returned_by', { length: 255 }).notNull(),
+  rmaDate: timestamp('rma_date').notNull(),
+  resolvedAt: timestamp('resolved_at'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+}, (table) => ({
+  deviceIdIdx: index('device_rma_device_id_idx').on(table.deviceId),
+}));
+
+export const deviceRelationships = pgTable('device_relationships', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  primaryDeviceId: uuid('primary_device_id')
+    .references(() => devices.id, { onDelete: 'cascade' })
+    .notNull(),
+  linkedDeviceId: uuid('linked_device_id')
+    .references(() => devices.id, { onDelete: 'cascade' })
+    .notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+}, (table) => {
+  return {
+    primaryDeviceIdIdx: index('device_relationships_primary_device_id_idx').on(table.primaryDeviceId),
+    linkedDeviceIdIdx: index('device_relationships_linked_device_id_idx').on(table.linkedDeviceId),
+    uniqueRelIdx: index('device_relationships_unique_idx').on(table.primaryDeviceId, table.linkedDeviceId),
   }
 });

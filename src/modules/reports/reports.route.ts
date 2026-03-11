@@ -54,5 +54,53 @@ export const createReportsRoutes = (reportsService: ReportsService) => {
           tags: ['Reports'],
         }
       }
+    )
+    .get(
+      '/testing-summary',
+      async () => {
+        return reportsService.getTestingSummary();
+      },
+      {
+        detail: {
+          summary: 'Get QC testing pass/fail summary',
+          tags: ['Reports'],
+        }
+      }
+    )
+    .get(
+      '/replacements-summary',
+      async () => {
+        return reportsService.getReplacementsSummary();
+      },
+      {
+        detail: {
+          summary: 'Get device replacements summary',
+          tags: ['Reports'],
+        }
+      }
+    )
+    .get(
+      '/stock-trend',
+      async () => {
+        return reportsService.getStockTrend();
+      },
+      {
+        detail: {
+          summary: 'Get stock received trend over last 12 months',
+          tags: ['Reports'],
+        }
+      }
+    )
+    .get(
+      '/dispatch-trend',
+      async () => {
+        return reportsService.getDispatchTrend();
+      },
+      {
+        detail: {
+          summary: 'Get dispatch trend over last 12 months',
+          tags: ['Reports'],
+        }
+      }
     );
 };

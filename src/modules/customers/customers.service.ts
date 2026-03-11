@@ -11,13 +11,13 @@ export class CustomersService {
     this.auditService = auditService;
   }
 
-  async create(data: CreateCustomerDto) {
+  async create(data: CreateCustomerDto, performedBy: string = 'System') {
     const newCustomer = await this.repository.create(data);
     await this.auditService.log({
       entityName: 'customers',
       entityId: newCustomer.id,
       action: 'CREATE',
-      performedBy: 'INVENTORY_OFFICER',
+      performedBy,
     });
     return newCustomer;
   }
@@ -30,27 +30,27 @@ export class CustomersService {
     return this.repository.findById(id);
   }
 
-  async update(id: string, data: UpdateCustomerDto) {
+  async update(id: string, data: UpdateCustomerDto, performedBy: string = 'System') {
     const updatedCustomer = await this.repository.update(id, data);
     if (updatedCustomer) {
         await this.auditService.log({
           entityName: 'customers',
           entityId: id,
           action: 'UPDATE',
-          performedBy: 'INVENTORY_OFFICER',
+          performedBy,
         });
     }
     return updatedCustomer;
   }
 
-  async remove(id: string) {
+  async remove(id: string, performedBy: string = 'System') {
     const deletedCustomer = await this.repository.remove(id);
     if (deletedCustomer) {
         await this.auditService.log({
           entityName: 'customers',
           entityId: id,
           action: 'DELETE',
-          performedBy: 'INVENTORY_OFFICER',
+          performedBy,
         });
     }
     return deletedCustomer;

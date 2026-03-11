@@ -39,10 +39,17 @@ export class DeviceReplacementService {
         throw new Error(`New device with ID ${newDeviceId} is not IN_STOCK and cannot be used for replacement.`);
       }
 
-      const newReplacementRecord = await this.deviceReplacementRepository.create(data);
+      const newReplacementRecord = await this.deviceReplacementRepository.create(data, tx);
 
-      await this.devicesRepository.update(oldDeviceId, { status: 'REPLACED' });
-      await this.devicesRepository.update(newDeviceId, { status: 'DISPATCHED' });
+      await this.devicesRepository.update(oldDeviceId, { status: 'REPLACED' }, tx);
+
+      // Clear paired device link on old device
+      if (oldDevice.pairedDeviceId) {
+        await this.devicesRepository.update(oldDevice.pairedDeviceId, { pairedDeviceId: null }, tx);
+        await this.devicesRepository.update(oldDeviceId, { pairedDeviceId: null }, tx);
+      }
+
+      await this.devicesRepository.update(newDeviceId, { status: 'DISPATCHED' }, tx);
 
       // Audit Log
       await this.auditService.log({
@@ -50,7 +57,7 @@ export class DeviceReplacementService {
         entityId: newReplacementRecord.id,
         action: 'CREATE',
         performedBy: 'INVENTORY_OFFICER',
-      });
+      }, tx);
 
       return newReplacementRecord;
     });

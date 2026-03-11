@@ -6,9 +6,9 @@ export const createCustomersRoutes = (customersService: CustomersService) => {
   return new Elysia({ prefix: '/customers' })
     .post(
       '/',
-      async ({ body, set }) => {
+      async ({ body, set, user }) => {
         try {
-          const newCustomer = await customersService.create(body);
+          const newCustomer = await customersService.create(body, (user as any)?.name || (user as any)?.email || 'System');
           set.status = 201; // Created
           return newCustomer;
         } catch (error) {
@@ -56,8 +56,8 @@ export const createCustomersRoutes = (customersService: CustomersService) => {
     )
     .patch(
       '/:id',
-      async ({ params, body, set }) => {
-        const updatedCustomer = await customersService.update(params.id, body);
+      async ({ params, body, set, user }) => {
+        const updatedCustomer = await customersService.update(params.id, body, (user as any)?.name || (user as any)?.email || 'System');
         if (!updatedCustomer) {
           set.status = 404;
           return { message: 'Customer not found' };
@@ -75,8 +75,8 @@ export const createCustomersRoutes = (customersService: CustomersService) => {
     )
     .delete(
       '/:id',
-      async ({ params, set }) => {
-        const deletedCustomer = await customersService.remove(params.id);
+      async ({ params, set, user }) => {
+        const deletedCustomer = await customersService.remove(params.id, (user as any)?.name || (user as any)?.email || 'System');
         if (!deletedCustomer) {
           set.status = 404;
           return { message: 'Customer not found or already deleted' };

@@ -4,6 +4,7 @@ import { cors } from "@elysiajs/cors";
 import { loggerMiddleware } from "./middleware/logger";
 import { authMiddleware } from "./middleware/auth";
 import { auth } from "./lib/auth";
+import { AppError } from "./utils/errors";
 
 // Device Models Module Imports
 import { createDeviceModelsRoutes } from "./modules/deviceModels/deviceModels.route";
@@ -13,6 +14,7 @@ import { DeviceModelsService } from "./modules/deviceModels/deviceModels.service
 // Devices Module Imports
 import { createDevicesRoutes } from "./modules/devices/devices.route";
 import { DevicesRepository } from "./modules/devices/devices.repository";
+import { DeviceRelationshipsRepository } from "./modules/devices/deviceRelationships.repository";
 import { DevicesService } from "./modules/devices/devices.service";
 
 // Customers Module Imports
@@ -54,12 +56,20 @@ import { createAuditRoutes } from "./modules/audit/audit.route";
 import { AuditRepository } from "./modules/audit/audit.repository";
 import { AuditService } from "./modules/audit/audit.service";
 
+// Users Module Imports
+import { createUsersRoutes } from "./modules/users/users.route";
+import { UsersRepository } from "./modules/users/users.repository";
+import { UsersService } from "./modules/users/users.service";
 
-import { authMiddleware } from "./middleware/auth";
+// RMA Module Imports
+import { createRmaRoutes } from "./modules/rma/rma.route";
+import { RmaRepository } from "./modules/rma/rma.repository";
+import { RmaService } from "./modules/rma/rma.service";
 
 // Instantiate Repositories
 const deviceModelsRepository = new DeviceModelsRepository();
 const devicesRepository = new DevicesRepository();
+const deviceRelationshipsRepository = new DeviceRelationshipsRepository();
 const customersRepository = new CustomersRepository();
 const dispatchesRepository = new DispatchesRepository();
 const deviceTestingRepository = new DeviceTestingRepository();
@@ -67,11 +77,13 @@ const deviceDamageRepository = new DeviceDamageRepository();
 const deviceReplacementRepository = new DeviceReplacementRepository();
 const promotionsRepository = new PromotionsRepository();
 const auditRepository = new AuditRepository();
+const usersRepository = new UsersRepository();
+const rmaRepository = new RmaRepository();
 
 // Instantiate Services
 const auditService = new AuditService(auditRepository);
 const deviceModelsService = new DeviceModelsService(deviceModelsRepository, auditService);
-const devicesService = new DevicesService(devicesRepository, deviceModelsRepository, auditService);
+const devicesService = new DevicesService(devicesRepository, deviceModelsRepository, deviceRelationshipsRepository, auditService);
 const customersService = new CustomersService(customersRepository, auditService);
 const dispatchesService = new DispatchesService(dispatchesRepository, devicesRepository, customersRepository, auditService);
 const deviceTestingService = new DeviceTestingService(deviceTestingRepository, devicesRepository, auditService);
@@ -79,27 +91,43 @@ const deviceDamageService = new DeviceDamageService(deviceDamageRepository, devi
 const deviceReplacementService = new DeviceReplacementService(deviceReplacementRepository, devicesRepository, auditService);
 const promotionsService = new PromotionsService(promotionsRepository, devicesRepository, auditService);
 const reportsService = new ReportsService();
+const usersService = new UsersService(usersRepository, auditService);
+const rmaService = new RmaService(rmaRepository, devicesRepository, auditService);
 
 const app = new Elysia()
   .use(loggerMiddleware)
   .onError(({ code, error, set }) => {
-    console.error(`Elysia Error [${code}]:`, error);
-    
-    if (code === 'NOT_FOUND' || error.message.startsWith('NOT_FOUND:')) {
-      set.status = 404;
-      return { message: error.message.replace('NOT_FOUND: ', '') };
+    if (error instanceof AppError) {
+        set.status = error.statusCode;
+        return { message: error.message };
     }
 
-    if (error.message.startsWith('VALIDATION_ERROR:')) {
+    const message = error.message;
+
+    if (code === 'NOT_FOUND' || message.includes('NOT_FOUND') || message.includes('not found')) {
+      set.status = 404;
+      return { message: message.replace('NOT_FOUND: ', '') };
+    }
+
+    if (code === 'VALIDATION' || message.includes('VALIDATION_ERROR') || message.includes('already') || message.includes('must be') || message.includes('invalid') || message.includes('not eligible')) {
         set.status = 400;
-        return { message: error.message.replace('VALIDATION_ERROR: ', '') };
+        return { message: message.replace('VALIDATION_ERROR: ', '') };
+    }
+
+    if (code === 'UNAUTHORIZED' || message.includes('Unauthorized')) {
+        set.status = 401;
+        return { message: 'Unauthorized access' };
+    }
+
+    if (code === 'FORBIDDEN' || message.includes('Forbidden')) {
+        set.status = 403;
+        return { message: 'Access forbidden' };
     }
 
     set.status = 500;
     return { 
       message: 'Internal Server Error', 
-      error: error.message,
-      code
+      details: process.env.NODE_ENV === 'development' ? message : undefined 
     };
   })
   .use(swagger())
@@ -120,10 +148,11 @@ const app = new Elysia()
   .use(createPromotionsRoutes(promotionsService))
   .use(createReportsRoutes(reportsService))
   .use(createAuditRoutes(auditService))
+  .use(createUsersRoutes(usersService))
+  .use(createRmaRoutes(rmaService))
   .get("/proof/:filename", ({ set }) => {
     set.headers['Content-Type'] = 'application/pdf';
     set.headers['Content-Disposition'] = 'inline; filename="proof.pdf"';
-    // Minimal valid PDF base64
     const base64PDF = 'JVBERi0xLjEKMSAwIG9iajw8L1R5cGUvQ2F0YWxvZy9QYWdlcyAyIDAgUj4+ZW5kb2JqMiAwIG9iajw8L1R5cGUvUGFnZXMvS2lkc1szIDAgUl0vQ291bnQgMT4+ZW5kb2JqMyAwIG9iajw8L1R5cGUvUGFnZS9QYXJlbnQgMiAwIFIvTWVkaWFCb3hbMCAwIDYxMiA3OTJdL0NvbnRlbnRzIDQgMCBSPj5lbmRvYmo0IDAgb2JqPDwvTGVuZ3RoIDI0Pj5zdHJlYW0KQlQgL0YxIDEyIFRmIDAgMCBUZCAoUExBQ0VIT0xERVIgUERSKSBUaiBFVAplbmRzdHJlYW0KZW5kb2JqCnRyYWlsZXI8PC9Sb290IDEgMCBSPj4KJSVFT0Y=';
     return Buffer.from(base64PDF, 'base64');
   })

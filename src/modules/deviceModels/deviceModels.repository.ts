@@ -1,6 +1,6 @@
 import { db } from '../../db';
 import { deviceModels } from '../../db/schema';
-import { eq, isNull } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import { CreateDeviceModelDto, UpdateDeviceModelDto } from './deviceModels.validator';
 
 export class DeviceModelsRepository {
@@ -14,7 +14,7 @@ export class DeviceModelsRepository {
   }
 
   async findById(id: string, tx: any = db) {
-    const [model] = await tx.select().from(deviceModels).where(eq(deviceModels.id, id)).limit(1);
+    const [model] = await tx.select().from(deviceModels).where(and(eq(deviceModels.id, id), isNull(deviceModels.deletedAt))).limit(1);
     return model;
   }
 
