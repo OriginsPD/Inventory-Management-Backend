@@ -6,10 +6,34 @@ import { CreateDeviceDto, UpdateDeviceDto } from './devices.validator';
 export class DevicesRepository {
   async create(data: CreateDeviceDto, tx: any = db) {
     try {
-        // Prepare data for manual raw insertion or carefully typed insert
+        // 1. Check if identifier already exists (including soft-deleted)
+        const [existing] = await tx
+            .select()
+            .from(devices)
+            .where(eq(devices.identifier, data.identifier))
+            .limit(1);
+
+        if (existing) {
+            // REVIVE LOGIC: If it exists, clear deletedAt and update other fields
+            const { activationDate, planExpiryDate, ...rest } = data;
+            const updateData: any = { 
+                ...rest, 
+                deletedAt: null, 
+                updatedAt: new Date(),
+                status: 'IN_STOCK' 
+            };
+            
+            if (activationDate) updateData.activationDate = sql`${activationDate}::timestamp`;
+            if (planExpiryDate) updateData.planExpiryDate = sql`${planExpiryDate}::timestamp`;
+
+            await tx.update(devices).set(updateData).where(eq(devices.id, existing.id));
+            
+            // Re-fetch to return with model info
+            return this.findById(existing.id, tx);
+        }
+
+        // 2. Normal creation if not exists
         const { activationDate, planExpiryDate, ...rest } = data;
-        
-        // Build the insert object dynamically to avoid sending nulls to sql casts if not needed
         const insertData: any = { ...rest };
         if (activationDate) {
           insertData.activationDate = sql`${activationDate}::timestamp`;
