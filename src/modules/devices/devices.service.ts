@@ -341,8 +341,9 @@ export class DevicesService {
             performedBy,
           }, tx);
         } else {
-          // If relationship existed but we just updated the devices table links, that's still progress
-          report.relationshipsCreated++; 
+          // Relationship already exists — count as skipped
+          report.rowsSkipped++;
+          report.errors.push(`Relationship already exists: ${primaryId} -> ${linkedId}.`);
         }
       }
 

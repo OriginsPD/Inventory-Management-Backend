@@ -15,6 +15,7 @@ export const deviceStatusEnum = pgEnum('device_status', [
 export const testResultEnum = pgEnum('test_result', ['PASS', 'FAIL']);
 export const userRoleEnum = pgEnum('user_role', ['ADMIN', 'INVENTORY_OFFICER', 'VIEWER']);
 export const assetTypeEnum = pgEnum('asset_type', ['TRACKER', 'SIM', 'PERIPHERAL', 'DASH_CAM', 'SD_CARD', 'PANIC_BUTTON', 'FUEL_SENSOR', 'KEYFOB', 'TRAVEL_ADAPTER']);
+export const subscriptionTypeEnum = pgEnum('subscription_type', ['B2C', 'B2B']);
 
 // Better Auth Tables
 
@@ -89,6 +90,7 @@ export const devices = pgTable('devices', {
   
   // SIM Specific Metadata (also useful for tracking warrantied peripherals)
   carrier: varchar('carrier', { length: 255 }),
+  msisdn: varchar('msisdn', { length: 50 }), // SIM phone number (MSISDN)
   activationDate: timestamp('activation_date'),
   planExpiryDate: timestamp('plan_expiry_date'),
   
@@ -127,9 +129,12 @@ export const dispatches = pgTable('dispatches', {
     .references(() => customers.id, { onDelete: 'restrict' })
     .notNull(),
   dispatchDate: timestamp('dispatch_date').notNull(),
+  installationDate: timestamp('installation_date'), // Date device was physically installed (may differ from dispatch date)
   dispatchedBy: varchar('dispatched_by', { length: 255 }).notNull(),
   location: varchar('location', { length: 255 }),
+  subscriptionType: subscriptionTypeEnum('subscription_type'), // B2C or B2B
   signOffPath: text('sign_off_path'), // Added for v0.3 digital sign-off sheets
+  notes: text('notes'), // Operational comments / remarks for this dispatch
   createdAt: timestamp('created_at').defaultNow().notNull(),
 }, (table) => {
   return {

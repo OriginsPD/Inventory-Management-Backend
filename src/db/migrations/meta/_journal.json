@@ -50,6 +50,13 @@
       "when": 1741633200000,
       "tag": "0006_add_rma_table",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1773307004108,
+      "tag": "0007_brief_zzzax",
+      "breakpoints": true
     }
   ]
 }
